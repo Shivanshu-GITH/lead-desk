@@ -63,3 +63,43 @@ test('leads today counts leads saved by any copy of the API', async () => {
     await copyB.close();
   }
 });
+
+test('the leads list uses a fixed number of queries however many leads there are', async () => {
+  // In production every query is a network round trip of about 10 ms.
+  const db = freshDb();
+  let queries = 0;
+  const countingDb = {
+    prepare(sql) {
+      queries += 1;
+      return db.prepare(sql);
+    },
+  };
+  const t = await startTestServer({ db: countingDb });
+  try {
+    addUser(db, { id: 1, role: 'admin', team: 'sales' });
+    addUser(db, { id: 2, role: 'member', team: 'sales' });
+    for (let i = 0; i < 50; i++) {
+      const { lastInsertRowid } = db
+        .prepare('INSERT INTO leads (name, email, message, owner_id) VALUES (?, ?, ?, ?)')
+        .run(`Lead ${i}`, `lead${i}@mail.example`, 'Hi', i % 2 ? 2 : null);
+      for (let n = 0; n < i % 3; n++) {
+        db.prepare('INSERT INTO notes (lead_id, author_id, body, content) VALUES (?, 1, ?, ?)').run(lastInsertRowid, 'x', 'x');
+      }
+    }
+
+    queries = 0;
+    const res = await t.request('/api/leads', { userId: 1 });
+    assert.equal(res.status, 200);
+    assert.equal(res.body.length, 50);
+    assert.ok(queries <= 2, `listing 50 leads ran ${queries} queries`);
+
+    const lead7 = res.body.find((l) => l.name === 'Lead 7');
+    assert.equal(lead7.owner_name, 'User 2');
+    assert.equal(lead7.notes_count, 1);
+    const lead8 = res.body.find((l) => l.name === 'Lead 8');
+    assert.equal(lead8.owner_name, null);
+    assert.equal(lead8.notes_count, 2);
+  } finally {
+    await t.close();
+  }
+});

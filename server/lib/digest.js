@@ -10,6 +10,12 @@ export function digestWindow(now = new Date()) {
   return { ymd, start, end };
 }
 
+// Midnight at the start of the current day in India (IST).
+export function istDayStart(now = new Date()) {
+  const ymd = new Date(now.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+  return new Date(`${ymd}T00:00:00+05:30`);
+}
+
 export async function runDigest(db, mailer, now = new Date()) {
   const { ymd, start, end } = digestWindow(now);
   const leads = db

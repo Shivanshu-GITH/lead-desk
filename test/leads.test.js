@@ -103,3 +103,32 @@ test('the leads list uses a fixed number of queries however many leads there are
     await t.close();
   }
 });
+
+test('managers and members only see leads they are allowed to see', async () => {
+  const t = await startTestServer();
+  try {
+    addUser(t.db, { id: 1, role: 'admin', team: 'sales' });
+    addUser(t.db, { id: 2, role: 'manager', team: 'sales' });
+    addUser(t.db, { id: 4, role: 'member', team: 'sales' });
+    addUser(t.db, { id: 6, role: 'member', team: 'sales' });
+    const insert = t.db.prepare('INSERT INTO leads (name, email, message, team, owner_id) VALUES (?, ?, ?, ?, ?)');
+    const unassigned = Number(insert.run('Sales open', 's@mail.example', 'Hi', 'sales', null).lastInsertRowid);
+    const theirs = Number(insert.run('Sales other', 'o@mail.example', 'Hi', 'sales', 6).lastInsertRowid);
+    const accounts = Number(insert.run('Accounts', 'a@mail.example', 'Hi', 'accounts', null).lastInsertRowid);
+
+    const names = async (userId) => (await t.request('/api/leads', { userId })).body.map((l) => l.name).sort();
+    assert.deepEqual(await names(1), ['Accounts', 'Sales open', 'Sales other']);
+    assert.deepEqual(await names(2), ['Sales open', 'Sales other']);
+    assert.deepEqual(await names(4), ['Sales open']);
+
+    // Opening a lead or adding a note by id must follow the same rules.
+    assert.equal((await t.request(`/api/leads/${accounts}`, { userId: 2 })).status, 404);
+    assert.equal((await t.request(`/api/leads/${theirs}`, { userId: 4 })).status, 404);
+    const note = await t.request(`/api/leads/${accounts}/notes`, { method: 'POST', userId: 2, body: { text: 'x' } });
+    assert.equal(note.status, 404);
+    assert.equal((await t.request(`/api/leads/${unassigned}`, { userId: 4 })).status, 200);
+    assert.equal((await t.request(`/api/leads/${accounts}`, { userId: 1 })).status, 200);
+  } finally {
+    await t.close();
+  }
+});

@@ -132,3 +132,26 @@ test('managers and members only see leads they are allowed to see', async () => 
     await t.close();
   }
 });
+
+test('sending the enquiry form twice creates one lead and one thank-you email', async () => {
+  const t = await startTestServer();
+  try {
+    // A double tap on a slow connection: the same submission arrives twice at once.
+    const body = { name: 'A', email: 'a@mail.example', message: 'Hi', submission_id: 'tap-1' };
+    const [first, second] = await Promise.all([
+      t.request('/api/leads', { method: 'POST', body }),
+      t.request('/api/leads', { method: 'POST', body }),
+    ]);
+    assert.ok(first.status < 300 && second.status < 300);
+    assert.equal(first.body.id, second.body.id);
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 1);
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM outbox').get().n, 1);
+
+    // Separate enquiries are still kept apart.
+    await t.request('/api/leads', { method: 'POST', body: { ...body, submission_id: 'tap-2' } });
+    await t.request('/api/leads', { method: 'POST', body: { ...body, submission_id: undefined } });
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n, 3);
+  } finally {
+    await t.close();
+  }
+});

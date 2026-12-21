@@ -38,3 +38,23 @@ test('notes written before the content column keep their text after migrating', 
     await new Promise((r) => server.close(r));
   }
 });
+
+test('duplicate leads already in the database are merged into the first one', () => {
+  const db = openDb(':memory:');
+  applyOnly(db, ['001_init.sql', '002_notes.sql', '003_notes_content.sql', '004_notes_lead_id_index.sql', '005_backfill_notes_content.sql']);
+  db.prepare("INSERT INTO users (id, name, email, role, team) VALUES (1, 'Asha', 'asha@x.example', 'admin', 'sales')").run();
+  const insert = db.prepare("INSERT INTO leads (id, name, email, message, submission_id) VALUES (?, 'A', 'a@mail.example', 'Hi', ?)");
+  insert.run(1, 'tap-1');
+  insert.run(2, 'tap-1');
+  insert.run(3, null);
+  insert.run(4, null);
+  db.prepare("INSERT INTO notes (lead_id, author_id, body, content) VALUES (2, 1, 'On the copy', 'On the copy')").run();
+
+  migrate(db);
+
+  assert.deepEqual(
+    db.prepare('SELECT id FROM leads ORDER BY id').all().map((r) => r.id),
+    [1, 3, 4],
+  );
+  assert.equal(db.prepare('SELECT lead_id FROM notes').get().lead_id, 1);
+});
